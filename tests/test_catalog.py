@@ -20,10 +20,11 @@ def rewrite(root, mutate):
     (root / "plugins" / NAME / "release.toml").write_text(tomli_w.dumps(manifest))
 
 
-def test_catalog_has_21_targets(catalog):
+def test_catalog_has_all_plugin_targets(catalog):
     manifests = discover(catalog)
-    assert sum(len(m["platforms"]) for m in manifests.values()) == 21
+    assert sum(len(m["platforms"]) for m in manifests.values()) == len(manifests) * len(PLATFORMS)
     assert set(manifests) == {
+        "dynamo-plugin",
         "switchyard-plugin",
         "nemo-guardrails-plugin",
         "response-cache-plugin",
@@ -85,9 +86,9 @@ def test_shared_and_local_changes(catalog):
     manifests = discover(catalog)
     assert select(manifests, ["README.md"]) == []
     assert select(manifests, ["tests/test_catalog.py"]) == []
-    assert len(select(manifests, ["scripts/new.py"])) == 3
-    assert len(select(manifests, ["uv.lock"])) == 3
-    assert len(select(manifests, None)) == 3
+    assert len(select(manifests, ["scripts/new.py"])) == len(manifests)
+    assert len(select(manifests, ["uv.lock"])) == len(manifests)
+    assert len(select(manifests, None)) == len(manifests)
     assert [m["name"] for m in select(manifests, [f"plugins/{NAME}/README.md"])] == [NAME]
     assert not affects(NAME, [f"plugins/{NAME}-other/code.py"])
 
@@ -163,7 +164,7 @@ def test_plan_resolves_host_once_and_isolates_tag(catalog, monkeypatch):
     for manifest in manifests.values():
         manifest["relay"] = {}
     plan = make_plan(manifests, {}, "push", "refs/heads/main", "a" * 40, None, catalog)
-    assert len(plan["matrix"]["include"]) == 21
+    assert len(plan["matrix"]["include"]) == len(manifests) * len(PLATFORMS)
     assert len(calls) == 1
     plan = make_plan(
         manifests,
