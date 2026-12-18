@@ -16,7 +16,7 @@ This project is currently not accepting contributions.
 
 | Plugin | What it does | How Relay loads it | Relay plugin ID | License |
 | --- | --- | --- | --- | --- |
-| [Dynamo](plugins/dynamo-plugin) | Sends a fixed one-second next think time with model requests. | Loads a Rust shared library into the Relay process. | `nvidia.dynamo` | Apache License 2.0 |
+| [Dynamo](plugins/dynamo-plugin) | Sends fixed or experimental learned next think time hints with model requests. | Loads a Rust shared library into the Relay process. | `nvidia.dynamo` | Apache License 2.0 |
 | [Switchyard](plugins/switchyard-plugin) | Routes supported model requests through a Switchyard deployment. | Loads a Rust shared library into the Relay process. | `nvidia.switchyard` | Apache License 2.0 |
 | [NeMo Guardrails](plugins/nemo-guardrails-plugin) | Checks tool calls with a NeMo Guardrails service before they run. | Loads a Rust shared library into the Relay process. | `nvidia.nemo_guardrails` | Apache License 2.0 |
 | [Response cache](plugins/response-cache-plugin) | Saves LLM answers and selected tool results, and replays them for repeated requests. | Loads a Rust shared library into the Relay process. | `nvidia.response_cache` | Apache License 2.0 |
