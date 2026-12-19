@@ -7,8 +7,8 @@ SPDX-License-Identifier: Apache-2.0
 
 This tool predicts the idle gap from the end of a response to the next request
 in the same session. It replays saved timings without making model calls or
-changing Dynamo. The installed Relay plugin still sends its fixed one-second
-hint; the predictors below are available only in this development tool.
+changing Dynamo. The installed Relay plugin can use the same four predictors.
+Replay does not include live transport or plugin overhead.
 
 ## Prediction timing
 

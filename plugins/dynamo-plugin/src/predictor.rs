@@ -37,6 +37,10 @@ impl PredictionMode {
         }
     }
 
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_str() == value)
+    }
+
     pub(crate) const ALL: [Self; 4] = [Self::Fixed, Self::LastGap, Self::Ewma, Self::Linear];
 }
 

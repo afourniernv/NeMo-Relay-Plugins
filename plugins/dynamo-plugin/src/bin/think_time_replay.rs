@@ -430,7 +430,7 @@ fn replay_config(
             "A single session has correlated turns and cannot establish generalization.",
             "Within-50-percent is an error tolerance on positive gaps, not classification accuracy.",
             "Delivered-hint metrics include the fixed one-second fallback when a forecast was unavailable.",
-            "These are hypothetical active hints; the installed plugin still sends the fixed one-second control.",
+            "Delivery evaluation assumes shadow=false; the plugin defaults to shadow=true. These are hypothetical active hints, not measured live header changes.",
             "Training targets may be capped; scoring always uses the uncapped observed gap.",
             "These numbers do not measure task quality, cache savings or serving latency improvements."
         ]
