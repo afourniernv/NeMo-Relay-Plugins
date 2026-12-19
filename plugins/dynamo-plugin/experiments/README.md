@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 This tool predicts the idle gap from the end of a response to the next request
 in the same session. It replays saved timings without making model calls or
-changing Dynamo. The installed Relay plugin can use the same four predictors.
+changing Dynamo. The installed Relay plugin can use the same predictors.
 Replay does not include live transport or plugin overhead.
 
 ## Prediction timing
@@ -42,6 +42,7 @@ issued forecasts separately so state expiry or eviction cannot hide long gaps.
 | `last_gap` | This session's latest valid gap. |
 | `ewma` | A smoothed average of this session's gaps. |
 | `linear` | A linear model with Huber loss to limit outlier gradients. |
+| `rls` | A discounted least-squares model with a fixed ridge prior. |
 
 EWMA means exponentially weighted moving average. Its default update is
 `estimate += 0.2 * (actual_gap - estimate)`. Last-gap and EWMA history belongs
@@ -114,3 +115,21 @@ One repetitive session cannot establish general prediction quality.
 Accurate predictions do not by themselves establish cache savings. A serving
 consumer must use the hint before we can measure changes to retention,
 admission, memory use or request latency.
+
+## Discounted least squares
+
+Replay runs every predictor, including `rls`. To test its settings, put them
+in the learner settings file:
+
+```json
+{"forgetting_factor": 0.98, "initial_covariance": 5.0}
+```
+
+Pass that file with `--learner-config /absolute/path/to/settings.json` using
+the replay command above. These settings affect RLS; the linear model keeps
+its own optimizer and loss settings. Both use the same timing inputs and
+bounded log-time target.
+
+The forgetting factor discounts older data per observed gap. The reciprocal
+of `initial_covariance` sets the fixed penalty that pulls coefficients toward
+the one-second prior. Fix both settings before comparing held-out gaps.

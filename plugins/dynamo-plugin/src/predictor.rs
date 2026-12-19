@@ -18,6 +18,7 @@ pub(crate) enum PredictionMode {
     LastGap,
     Ewma,
     Linear,
+    Rls,
 }
 
 impl PredictionMode {
@@ -27,12 +28,14 @@ impl PredictionMode {
             Self::LastGap => "last_gap",
             Self::Ewma => "ewma",
             Self::Linear => "linear",
+            Self::Rls => "rls",
         }
     }
 
     pub(crate) fn learner_kind(self) -> Option<LearnerKind> {
         match self {
             Self::Linear => Some(LearnerKind::Linear),
+            Self::Rls => Some(LearnerKind::Rls),
             _ => None,
         }
     }
@@ -41,7 +44,13 @@ impl PredictionMode {
         Self::ALL.into_iter().find(|mode| mode.as_str() == value)
     }
 
-    pub(crate) const ALL: [Self; 4] = [Self::Fixed, Self::LastGap, Self::Ewma, Self::Linear];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Fixed,
+        Self::LastGap,
+        Self::Ewma,
+        Self::Linear,
+        Self::Rls,
+    ];
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -903,7 +912,7 @@ mod tests {
         );
     }
 
-    const LEARNED_MODES: [PredictionMode; 1] = [PredictionMode::Linear];
+    const LEARNED_MODES: [PredictionMode; 2] = [PredictionMode::Linear, PredictionMode::Rls];
 
     fn learned_predictor(mode: PredictionMode) -> ThinkTimePredictor {
         ThinkTimePredictor::new(PredictorConfig {

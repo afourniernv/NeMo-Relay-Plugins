@@ -15,6 +15,7 @@ request. They run on the CPU inside Relay and need no Dynamo Rust dependency.
 | `last_gap` | This session's latest valid gap. |
 | `ewma` | Smoothed average of this session's valid gaps. |
 | `linear` | Shared linear reference with Huber loss on log-time. |
+| `rls` | A discounted least-squares model with a fixed ridge prior. |
 
 ## Configuration
 
@@ -84,3 +85,27 @@ README. See [offline experiments](experiments/README.md) for replay commands.
 A compatible serving consumer must use the hint to establish any admission,
 retention, offload or latency effect. This plugin supplies predictions and
 local observations; it does not manage workers or physical KV cache.
+
+## Discounted least squares
+
+RLS updates running least-squares statistics, giving recent observations more
+weight. It solves a small system over the same eight timing inputs after each
+valid gap. Like the linear model, it fits bounded log-time targets.
+
+```toml
+mode = "rls"
+shadow = true
+
+[learner]
+forgetting_factor = 0.995
+initial_covariance = 10.0
+```
+
+`forgetting_factor` discounts older observations after each new gap. A value
+of 1 keeps their full weight. `initial_covariance` sets the fixed ridge penalty
+to its reciprocal: larger values mean a weaker pull toward the one-second
+prior. The reciprocal must remain finite.
+
+RLS does not use the linear model's optimizer, learning rate, `l2` or Huber
+settings. Fix the two RLS settings before evaluation. The prediction is a
+typical gap, without a calibrated uncertainty estimate.
