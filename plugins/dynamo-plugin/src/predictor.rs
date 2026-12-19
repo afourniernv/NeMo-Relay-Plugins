@@ -21,12 +21,23 @@ pub(crate) enum PredictionMode {
 }
 
 impl PredictionMode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Fixed => "fixed",
+            Self::LastGap => "last_gap",
+            Self::Ewma => "ewma",
+            Self::Linear => "linear",
+        }
+    }
+
     pub(crate) fn learner_kind(self) -> Option<LearnerKind> {
         match self {
             Self::Linear => Some(LearnerKind::Linear),
             _ => None,
         }
     }
+
+    pub(crate) const ALL: [Self; 4] = [Self::Fixed, Self::LastGap, Self::Ewma, Self::Linear];
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -443,10 +454,13 @@ impl ThinkTimePredictor {
             return;
         }
         // Prefer idle state, but bound memory even when all retained sessions are active.
+        // Break equal-time ties by session ID so retention does not depend on hash order.
         let victim = self
             .sessions
             .iter()
-            .min_by_key(|(_, state)| (!state.active.is_empty(), state.last_event_ms))
+            .min_by_key(|&(key, state)| {
+                (!state.active.is_empty(), state.last_event_ms, key.as_str())
+            })
             .map(|(key, _)| key.clone());
         if let Some(victim) = victim {
             self.sessions.remove(&victim);
@@ -808,6 +822,33 @@ mod tests {
         assert!(p.on_completion(&new, 4).skip_reason.is_none());
         assert_eq!(p.on_arrival("s", "b", 5).observed_gap_ms, Some(1));
         assert_eq!(p.sessions.len(), 1);
+    }
+
+    /// Equal-time eviction must retain the same sessions across modes and insertion orders.
+    #[test]
+    fn eviction_breaks_equal_time_ties_by_session_id() {
+        for mode in PredictionMode::ALL {
+            for active in [false, true] {
+                for sessions in [["b", "a"], ["a", "b"]] {
+                    let mut p = ThinkTimePredictor::new(PredictorConfig {
+                        mode,
+                        max_sessions: 2,
+                        ..PredictorConfig::default()
+                    })
+                    .unwrap();
+                    let tokens = sessions.map(|session| start(&mut p, session, "first", 0));
+                    if !active {
+                        for token in tokens {
+                            p.on_completion(&token, 10);
+                        }
+                    }
+                    start(&mut p, "new", "first", 20);
+                    assert!(!p.sessions.contains_key("a"));
+                    assert!(p.sessions.contains_key("b"));
+                    assert_eq!(p.sessions.len(), 2);
+                }
+            }
+        }
     }
 
     #[test]

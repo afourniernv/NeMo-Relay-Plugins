@@ -11,6 +11,18 @@ use serde_json::{Map, Value, json};
 pub(crate) const FEATURE_COUNT: usize = 8;
 /// Normalized feature values; the first coordinate is the unit bias.
 pub(crate) type Features = [f64; FEATURE_COUNT];
+pub(crate) const FEATURE_NAMES: [&str; FEATURE_COUNT] = [
+    "bias",
+    "has_history",
+    "last_gap_log1p",
+    "ewma_gap_log1p",
+    "sample_count_log1p",
+    "turn_count_log1p",
+    "session_age_log1p",
+    "previous_response_log1p",
+];
+pub(crate) const FEATURE_SCHEMA: &str = "session_history_v1";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Optimizer {
     Sgd,
