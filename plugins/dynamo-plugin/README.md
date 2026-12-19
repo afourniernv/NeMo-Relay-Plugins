@@ -15,6 +15,7 @@ request. They run on the CPU inside Relay and need no Dynamo Rust dependency.
 | `last_gap` | This session's latest valid gap. |
 | `ewma` | Smoothed average of this session's valid gaps. |
 | `linear` | Shared linear reference with Huber loss on log-time. |
+| `quantile` | A chosen percentile based on session timing history. |
 
 ## Configuration
 
@@ -84,3 +85,22 @@ README. See [offline experiments](experiments/README.md) for replay commands.
 A compatible serving consumer must use the hint to establish any admission,
 retention, offload or latency effect. This plugin supplies predictions and
 local observations; it does not manage workers or physical KV cache.
+
+## Quantile regression
+
+The quantile model targets a chosen percentile of observed gaps. The default,
+0.5, targets the median. A value of 0.8 targets a wait that about 80% of gaps
+fall below for similar session history. Actual coverage needs evaluation.
+
+```toml
+mode = "quantile"
+shadow = true
+
+[learner]
+quantile = 0.5
+```
+
+It uses the same timing inputs, bounded log-time target, and optimizer settings
+as the linear model. Its pinball loss gives underestimates and overestimates
+different weights according to the chosen percentile. Keep the percentile
+fixed while comparing predictors on the same observed gaps.

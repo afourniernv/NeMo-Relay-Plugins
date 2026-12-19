@@ -4,8 +4,10 @@
 //! Bounded online regressors sharing request-time features and a log-seconds target.
 
 mod linear;
+mod quantile;
 
 use linear::LinearRegressor;
+use quantile::QuantileRegressor;
 use serde_json::{Map, Value, json};
 
 pub(crate) const FEATURE_COUNT: usize = 8;
@@ -29,13 +31,14 @@ pub(crate) enum Optimizer {
     Adagrad,
 }
 
-/// Settings shared by the linear reference and its bounded duration target.
+/// Settings for online regression and its bounded duration target.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LearnerConfig {
     pub(crate) optimizer: Optimizer,
     pub(crate) learning_rate: f64,
     pub(crate) l2: f64,
     pub(crate) huber_delta: f64,
+    pub(crate) quantile: f64,
     pub(crate) max_target_seconds: f64,
 }
 
@@ -46,6 +49,7 @@ impl Default for LearnerConfig {
             learning_rate: 0.05,
             l2: 0.0001,
             huber_delta: 1.0,
+            quantile: 0.5,
             max_target_seconds: 86_400.0,
         }
     }
@@ -63,6 +67,9 @@ impl LearnerConfig {
         }
         if !self.l2.is_finite() || self.l2 < 0.0 {
             return Err("learner.l2 must be finite and nonnegative".into());
+        }
+        if !self.quantile.is_finite() || self.quantile <= 0.0 || self.quantile >= 1.0 {
+            return Err("learner.quantile must be in (0, 1)".into());
         }
         if !self.max_target_seconds.is_finite()
             || self.max_target_seconds < 1.0
@@ -90,6 +97,7 @@ impl LearnerConfig {
                 "learning_rate" => &mut config.learning_rate,
                 "l2" => &mut config.l2,
                 "huber_delta" => &mut config.huber_delta,
+                "quantile" => &mut config.quantile,
                 "max_target_seconds" => &mut config.max_target_seconds,
                 _ => return Err(format!("unknown learner setting: {name}")),
             };
@@ -107,6 +115,7 @@ impl LearnerConfig {
             "learning_rate": self.learning_rate,
             "l2": self.l2,
             "huber_delta": self.huber_delta,
+            "quantile": self.quantile,
             "max_target_seconds": self.max_target_seconds,
         })
     }
@@ -142,12 +151,14 @@ pub(crate) trait OnlineLearner: Send + std::fmt::Debug + 'static {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LearnerKind {
     Linear,
+    Quantile,
 }
 
 /// Construct a configured built-in model after its settings have been validated.
 pub(crate) fn build_learner(kind: LearnerKind, config: LearnerConfig) -> Box<dyn OnlineLearner> {
     match kind {
         LearnerKind::Linear => Box::new(LinearRegressor::new(config)),
+        LearnerKind::Quantile => Box::new(QuantileRegressor::new(config)),
     }
 }
 
@@ -174,11 +185,14 @@ mod tests {
                 .as_json(),
             defaults
         );
-        let custom = json!({"optimizer": "sgd", "learning_rate": 0.01, "huber_delta": 0.9});
+        let custom =
+            json!({"optimizer": "sgd", "learning_rate": 0.01, "huber_delta": 0.9, "quantile": 0.8});
         let config = LearnerConfig::parse(custom.as_object().unwrap()).unwrap();
         assert_eq!(config.optimizer, Optimizer::Sgd);
         assert_eq!(config.learning_rate, 0.01);
         assert_eq!(config.huber_delta, 0.9);
+        assert_eq!(config.quantile, 0.8);
+        assert_eq!(config.as_json()["quantile"], custom["quantile"]);
     }
 
     #[test]
@@ -189,6 +203,9 @@ mod tests {
             json!({"optimizer": "other"}),
             json!({"learning_rate": 0}),
             json!({"max_target_seconds": f64::MAX}),
+            json!({"quantile": 0}),
+            json!({"quantile": 1}),
+            json!({"quantile": "0.5"}),
         ] {
             assert!(
                 LearnerConfig::parse(value.as_object().unwrap()).is_err(),

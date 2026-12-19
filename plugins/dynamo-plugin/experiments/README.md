@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 This tool predicts the idle gap from the end of a response to the next request
 in the same session. It replays saved timings without making model calls or
-changing Dynamo. The installed Relay plugin can use the same four predictors.
+changing Dynamo. The installed Relay plugin can use the same predictors.
 Replay does not include live transport or plugin overhead.
 
 ## Prediction timing
@@ -42,6 +42,7 @@ issued forecasts separately so state expiry or eviction cannot hide long gaps.
 | `last_gap` | This session's latest valid gap. |
 | `ewma` | A smoothed average of this session's gaps. |
 | `linear` | A linear model with Huber loss to limit outlier gradients. |
+| `quantile` | A chosen percentile based on session timing history. |
 
 EWMA means exponentially weighted moving average. Its default update is
 `estimate += 0.2 * (actual_gap - estimate)`. Last-gap and EWMA history belongs
@@ -114,3 +115,18 @@ One repetitive session cannot establish general prediction quality.
 Accurate predictions do not by themselves establish cache savings. A serving
 consumer must use the hint before we can measure changes to retention,
 admission, memory use or request latency.
+
+## Quantile regression
+
+Replay runs every predictor, including `quantile`. The default percentile is
+0.5, the median. To test another value, put it in the learner settings file:
+
+```json
+{"quantile": 0.8}
+```
+
+Pass that file with `--learner-config /absolute/path/to/settings.json` using
+the replay command above. The setting affects the quantile model; the linear
+model keeps its Huber loss. Both use the same timing inputs and bounded
+log-time target. Choose the percentile before evaluation and compare errors
+and the rate of underestimates on the same observed gaps.
