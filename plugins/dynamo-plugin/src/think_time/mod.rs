@@ -3,8 +3,10 @@
 
 //! Bounded online regressors sharing request-time features and a log-seconds target.
 
+mod adaptive_tree;
 mod linear;
 
+use adaptive_tree::AdaptiveTreeRegressor;
 use linear::LinearRegressor;
 use serde_json::{Map, Value, json};
 
@@ -29,13 +31,19 @@ pub(crate) enum Optimizer {
     Adagrad,
 }
 
-/// Settings shared by the linear reference and its bounded duration target.
+/// Settings for online regression and its bounded duration target.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LearnerConfig {
     pub(crate) optimizer: Optimizer,
     pub(crate) learning_rate: f64,
     pub(crate) l2: f64,
     pub(crate) huber_delta: f64,
+    pub(crate) tree_max_depth: usize,
+    pub(crate) tree_grace_period: u64,
+    pub(crate) tree_min_leaf_samples: u64,
+    pub(crate) tree_split_confidence: f64,
+    pub(crate) tree_tie_threshold: f64,
+    pub(crate) tree_drift_threshold: f64,
     pub(crate) max_target_seconds: f64,
 }
 
@@ -46,6 +54,12 @@ impl Default for LearnerConfig {
             learning_rate: 0.05,
             l2: 0.0001,
             huber_delta: 1.0,
+            tree_max_depth: 4,
+            tree_grace_period: 64,
+            tree_min_leaf_samples: 16,
+            tree_split_confidence: 0.00001,
+            tree_tie_threshold: 0.05,
+            tree_drift_threshold: 5.0,
             max_target_seconds: 86_400.0,
         }
     }
@@ -63,6 +77,31 @@ impl LearnerConfig {
         }
         if !self.l2.is_finite() || self.l2 < 0.0 {
             return Err("learner.l2 must be finite and nonnegative".into());
+        }
+        if self.tree_max_depth > adaptive_tree::MAX_DEPTH
+            || self.tree_grace_period == 0
+            || self.tree_min_leaf_samples == 0
+            || self.tree_min_leaf_samples > u64::MAX / 2
+        {
+            return Err(format!(
+                "tree depth must be at most {} and sample periods must be positive",
+                adaptive_tree::MAX_DEPTH
+            ));
+        }
+        if !self.tree_split_confidence.is_finite()
+            || self.tree_split_confidence <= 0.0
+            || self.tree_split_confidence >= 1.0
+        {
+            return Err("learner.tree_split_confidence must be in (0, 1)".into());
+        }
+        if !self.tree_tie_threshold.is_finite()
+            || self.tree_tie_threshold < 0.0
+            || self.tree_tie_threshold > 1.0
+        {
+            return Err("learner.tree_tie_threshold must be in [0, 1]".into());
+        }
+        if !self.tree_drift_threshold.is_finite() || self.tree_drift_threshold <= 0.0 {
+            return Err("learner.tree_drift_threshold must be finite and positive".into());
         }
         if !self.max_target_seconds.is_finite()
             || self.max_target_seconds < 1.0
@@ -86,10 +125,30 @@ impl LearnerConfig {
                 };
                 continue;
             }
+            if matches!(
+                name.as_str(),
+                "tree_max_depth" | "tree_grace_period" | "tree_min_leaf_samples"
+            ) {
+                let number = value
+                    .as_u64()
+                    .ok_or_else(|| format!("learner.{name} must be an integer"))?;
+                match name.as_str() {
+                    "tree_max_depth" => {
+                        config.tree_max_depth = usize::try_from(number)
+                            .map_err(|_| "learner.tree_max_depth is too large")?
+                    }
+                    "tree_grace_period" => config.tree_grace_period = number,
+                    _ => config.tree_min_leaf_samples = number,
+                }
+                continue;
+            }
             let field = match name.as_str() {
                 "learning_rate" => &mut config.learning_rate,
                 "l2" => &mut config.l2,
                 "huber_delta" => &mut config.huber_delta,
+                "tree_split_confidence" => &mut config.tree_split_confidence,
+                "tree_tie_threshold" => &mut config.tree_tie_threshold,
+                "tree_drift_threshold" => &mut config.tree_drift_threshold,
                 "max_target_seconds" => &mut config.max_target_seconds,
                 _ => return Err(format!("unknown learner setting: {name}")),
             };
@@ -107,6 +166,12 @@ impl LearnerConfig {
             "learning_rate": self.learning_rate,
             "l2": self.l2,
             "huber_delta": self.huber_delta,
+            "tree_max_depth": self.tree_max_depth,
+            "tree_grace_period": self.tree_grace_period,
+            "tree_min_leaf_samples": self.tree_min_leaf_samples,
+            "tree_split_confidence": self.tree_split_confidence,
+            "tree_tie_threshold": self.tree_tie_threshold,
+            "tree_drift_threshold": self.tree_drift_threshold,
             "max_target_seconds": self.max_target_seconds,
         })
     }
@@ -142,12 +207,14 @@ pub(crate) trait OnlineLearner: Send + std::fmt::Debug + 'static {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LearnerKind {
     Linear,
+    AdaptiveTree,
 }
 
 /// Construct a configured built-in model after its settings have been validated.
 pub(crate) fn build_learner(kind: LearnerKind, config: LearnerConfig) -> Box<dyn OnlineLearner> {
     match kind {
         LearnerKind::Linear => Box::new(LinearRegressor::new(config)),
+        LearnerKind::AdaptiveTree => Box::new(AdaptiveTreeRegressor::new(config)),
     }
 }
 
@@ -174,11 +241,17 @@ mod tests {
                 .as_json(),
             defaults
         );
-        let custom = json!({"optimizer": "sgd", "learning_rate": 0.01, "huber_delta": 0.9});
+        let custom = json!({"optimizer": "sgd", "learning_rate": 0.01, "huber_delta": 0.9,
+            "tree_max_depth": 2, "tree_grace_period": 32, "tree_min_leaf_samples": 8,
+            "tree_split_confidence": 0.01, "tree_tie_threshold": 0.02, "tree_drift_threshold": 3.0});
         let config = LearnerConfig::parse(custom.as_object().unwrap()).unwrap();
         assert_eq!(config.optimizer, Optimizer::Sgd);
         assert_eq!(config.learning_rate, 0.01);
         assert_eq!(config.huber_delta, 0.9);
+        let encoded = config.as_json();
+        for (key, value) in custom.as_object().unwrap() {
+            assert_eq!(encoded[key], *value);
+        }
     }
 
     #[test]
@@ -189,6 +262,13 @@ mod tests {
             json!({"optimizer": "other"}),
             json!({"learning_rate": 0}),
             json!({"max_target_seconds": f64::MAX}),
+            json!({"tree_max_depth": 5}),
+            json!({"tree_max_depth": 1.5}),
+            json!({"tree_grace_period": 0}),
+            json!({"tree_min_leaf_samples": u64::MAX}),
+            json!({"tree_split_confidence": 1}),
+            json!({"tree_tie_threshold": -0.1}),
+            json!({"tree_drift_threshold": 0}),
         ] {
             assert!(
                 LearnerConfig::parse(value.as_object().unwrap()).is_err(),

@@ -15,6 +15,7 @@ request. They run on the CPU inside Relay and need no Dynamo Rust dependency.
 | `last_gap` | This session's latest valid gap. |
 | `ewma` | Smoothed average of this session's valid gaps. |
 | `linear` | Shared linear reference with Huber loss on log-time. |
+| `adaptive_tree` | A small tree that groups timing patterns and resets when errors rise. |
 
 ## Configuration
 
@@ -84,3 +85,32 @@ README. See [offline experiments](experiments/README.md) for replay commands.
 A compatible serving consumer must use the hint to establish any admission,
 retention, offload or latency effect. This plugin supplies predictions and
 local observations; it does not manage workers or physical KV cache.
+
+## Adaptive regression tree
+
+The tree groups similar session histories and averages their bounded log-time
+gaps. Each input uses eight fixed bins. Depth is capped at four splits along
+a path, limiting the tree to 31 nodes. A sustained rise in prediction error
+resets the tree.
+
+```toml
+mode = "adaptive_tree"
+shadow = true
+
+[learner]
+tree_max_depth = 4
+tree_grace_period = 64
+```
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `tree_max_depth` | 4 | Maximum splits along a path; zero keeps one mean group. |
+| `tree_grace_period` | 64 | New observations in a leaf between split checks. |
+| `tree_min_leaf_samples` | 16 | Required observations on each side of a proposed split. |
+| `tree_split_confidence` | 0.00001 | Smaller values require more evidence for a split. |
+| `tree_tie_threshold` | 0.05 | Allows similarly good splits once uncertainty is below this bound; zero disables this tie rule. |
+| `tree_drift_threshold` | 5.0 | Lower values reset sooner when normalized log-time errors rise. |
+
+This experimental tree uses a Hoeffding-style split heuristic and Page-Hinkley
+error monitoring. The linear model's optimizer and learning-rate settings do
+not tune the tree. Fix tree settings before comparing held-out gaps.

@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 This tool predicts the idle gap from the end of a response to the next request
 in the same session. It replays saved timings without making model calls or
-changing Dynamo. The installed Relay plugin can use the same four predictors.
+changing Dynamo. The installed Relay plugin can use the same predictors.
 Replay does not include live transport or plugin overhead.
 
 ## Prediction timing
@@ -42,6 +42,7 @@ issued forecasts separately so state expiry or eviction cannot hide long gaps.
 | `last_gap` | This session's latest valid gap. |
 | `ewma` | A smoothed average of this session's gaps. |
 | `linear` | A linear model with Huber loss to limit outlier gradients. |
+| `adaptive_tree` | A small tree that groups timing patterns and resets when errors rise. |
 
 EWMA means exponentially weighted moving average. Its default update is
 `estimate += 0.2 * (actual_gap - estimate)`. Last-gap and EWMA history belongs
@@ -114,3 +115,22 @@ One repetitive session cannot establish general prediction quality.
 Accurate predictions do not by themselves establish cache savings. A serving
 consumer must use the hint before we can measure changes to retention,
 admission, memory use or request latency.
+
+## Adaptive regression tree
+
+Replay runs every predictor, including `adaptive_tree`. To test its settings,
+put them in the learner settings file:
+
+```json
+{"tree_max_depth": 2, "tree_grace_period": 32}
+```
+
+Pass that file with `--learner-config /absolute/path/to/settings.json` using
+the replay command above. These settings affect the tree; the linear model
+keeps its own optimizer and loss settings. Both use the same timing inputs
+and bounded log-time targets.
+
+The tree uses fixed bins, bounded depth and loss-based resets. Its split
+confidence is a heuristic setting, without a formal confidence guarantee.
+See the [plugin settings](../README.md#adaptive-regression-tree) for all six
+controls. Freeze settings before comparing errors on held-out gaps.
