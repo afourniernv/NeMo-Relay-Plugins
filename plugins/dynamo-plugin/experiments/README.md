@@ -26,7 +26,8 @@ Request N+1 arrives
 The current response's duration and future tool results are unavailable when
 its prediction is made. Inputs use the previous valid gap, recent gap average,
 number of observations, turn count, session age and previous response duration.
-A bias and a history-available flag complete the eight-field input vector.
+A bias and a history-available flag complete the eight timing inputs. Eight
+reserved harness slots follow them; these stay zero unless enabled.
 
 The core keeps each issued forecast and its inputs until its target is known.
 Failed calls and ambiguous overlaps do not create invented labels. The final
@@ -42,7 +43,7 @@ issued forecasts separately so state expiry or eviction cannot hide long gaps.
 | `last_gap` | This session's latest valid gap. |
 | `ewma` | A smoothed average of this session's gaps. |
 | `global_median` | Middle of the latest 256 valid gaps across sessions. |
-| `harness_median` | Global-median fallback; this replay has no harness labels yet. |
+| `harness_median` | This harness's median, falling back to the global median. |
 | `linear` | A linear model with Huber loss to limit outlier gradients. |
 
 EWMA means exponentially weighted moving average. Its default update is
@@ -123,3 +124,65 @@ Replay includes `global_median` and `harness_median`. Without per-request harnes
 labels the latter uses the global fallback, so both produce the same estimate.
 The live plugin can group its median through an explicit configured harness
 header. These controls store up to 256 raw-millisecond observations per window.
+
+## Compare with and without harness identity
+
+Add an optional `"harness": "codex"` field to each trace row. Use explicit labels
+from a fixed vocabulary. A missing label stays unknown, even if a later turn
+has a label. Session IDs must be globally unique across harnesses and runs.
+Keep all branches of the same task in the same data split when collecting
+training and evaluation sessions.
+
+The comparison runs the same trace and compiled predictor twice, toggling only
+the harness feature. The eight timing inputs, learner settings and 16-input
+shape stay fixed. Median baselines use the configured harness in both runs;
+`global_median` versus `harness_median` tests grouping separately.
+
+First build the release replay binary:
+
+```sh
+cargo +1.96.1 build --locked --release \
+  --manifest-path plugins/dynamo-plugin/Cargo.toml --bin think_time_replay
+```
+
+Put the held-out session IDs in a JSON array, then run:
+
+```sh
+python3 plugins/dynamo-plugin/experiments/compare_harness.py \
+  --replay-bin plugins/dynamo-plugin/target/release/think_time_replay \
+  --input /absolute/path/to/multi-harness-trace.json \
+  --score-sessions /absolute/path/to/held-out-session-ids.json \
+  --harnesses codex,mini-swe \
+  --output-dir /absolute/path/to/harness-comparison
+```
+
+Each scored harness needs a separate earlier training session with explicit
+labels, successful calls and no overlapping requests. The runner checks that
+both runs score the exact same nonempty set of forecast indices. It saves
+both summaries and their error differences. Negative MAE change means the
+harness input reduced mean absolute error on that set of gaps.
+
+The shared set requires every mode to have a prediction. This excludes early
+turns while session-history baselines warm up. The report also includes each
+variant's coverage and errors across all valid gaps, with the one-second
+fallback included, so cold-start behavior remains visible.
+
+This is a held-out-session comparison with online updates: each prediction
+uses only already-revealed labels, including earlier labels from evaluation
+sessions. It does not freeze the learner during evaluation. Choose settings
+and vocabulary before examining held-out errors. Compare coverage as well as
+error, and collect multiple independent tasks per harness. Different tasks
+can otherwise make a harness look informative for the wrong reason.
+
+For a wiring check, generate synthetic training and held-out sessions:
+
+```sh
+python3 plugins/dynamo-plugin/experiments/make_harness_fixture.py \
+  --output-dir /absolute/path/to/synthetic-harness
+```
+
+Use its `synthetic-harness-trace.json` and `synthetic-score-sessions.json` with
+`--harnesses codex,mini-swe` in the comparison command. These artificial gaps
+can check that grouping works. They do not show accuracy on real workloads,
+cache savings or serving improvements. Our existing Codex-only traces cannot
+measure differences between harnesses.
