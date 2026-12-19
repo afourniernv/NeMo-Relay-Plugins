@@ -5,6 +5,7 @@
 
 mod linear;
 
+use linear::LinearRegressor;
 use serde_json::{Map, Value, json};
 
 pub(crate) const FEATURE_COUNT: usize = 8;
@@ -124,6 +125,18 @@ pub(crate) trait OnlineLearner: Send + std::fmt::Debug + 'static {
     fn update(&mut self, features: &Features, target: f64) -> UpdateOutcome;
     /// Cumulative accepted labels; rejected updates leave this count unchanged.
     fn samples(&self) -> u64;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LearnerKind {
+    Linear,
+}
+
+/// Construct a configured built-in model after its settings have been validated.
+pub(crate) fn build_learner(kind: LearnerKind, config: LearnerConfig) -> Box<dyn OnlineLearner> {
+    match kind {
+        LearnerKind::Linear => Box::new(LinearRegressor::new(config)),
+    }
 }
 
 #[cfg(test)]
