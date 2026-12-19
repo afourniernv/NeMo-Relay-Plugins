@@ -15,7 +15,12 @@ use rls::RlsRegressor;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
-pub(crate) const FEATURE_COUNT: usize = 8;
+/// Preserve the original history columns in their existing order.
+pub(crate) const HISTORY_FEATURE_COUNT: usize = 8;
+/// Reserve one bounded one-hot slot for each configured harness.
+pub(crate) const HARNESS_FEATURE_COUNT: usize = 8;
+/// Keep the same model width when harness features are disabled or unknown (zero padding).
+pub(crate) const FEATURE_COUNT: usize = HISTORY_FEATURE_COUNT + HARNESS_FEATURE_COUNT;
 pub(crate) type Features = [f64; FEATURE_COUNT];
 pub(crate) const FEATURE_NAMES: [&str; FEATURE_COUNT] = [
     "bias",
@@ -26,8 +31,16 @@ pub(crate) const FEATURE_NAMES: [&str; FEATURE_COUNT] = [
     "turn_count_log1p",
     "session_age_log1p",
     "previous_response_log1p",
+    "harness_slot_0",
+    "harness_slot_1",
+    "harness_slot_2",
+    "harness_slot_3",
+    "harness_slot_4",
+    "harness_slot_5",
+    "harness_slot_6",
+    "harness_slot_7",
 ];
-pub(crate) const FEATURE_SCHEMA: &str = "session_history_v1";
+pub(crate) const FEATURE_SCHEMA: &str = "session_history_harness_v2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Optimizer {
@@ -296,7 +309,55 @@ mod tests {
     ];
 
     fn example_features() -> Features {
-        [1.0, 1.0, 0.2, 0.3, 0.1, 0.1, 0.1, 0.2]
+        let mut features = [0.0; FEATURE_COUNT];
+        features[..HISTORY_FEATURE_COUNT]
+            .copy_from_slice(&[1.0, 1.0, 0.2, 0.3, 0.1, 0.1, 0.1, 0.2]);
+        features
+    }
+
+    #[test]
+    fn harness_slots_distinguish_equal_history_without_changing_frozen_snapshots() {
+        let mut first = example_features();
+        let mut second = first;
+        first[HISTORY_FEATURE_COUNT] = 1.0;
+        second[HISTORY_FEATURE_COUNT + 1] = 1.0;
+        assert_eq!(
+            first[..HISTORY_FEATURE_COUNT],
+            second[..HISTORY_FEATURE_COUNT]
+        );
+        for kind in KINDS {
+            let mut learner = build_learner(kind, LearnerConfig::default());
+            let frozen = learner.snapshot();
+            let initial = [frozen.predict(&first), frozen.predict(&second)];
+            for index in 0..4096 {
+                let (features, target) = if index % 2 == 0 {
+                    (&first, 0.5)
+                } else {
+                    (&second, 2.5)
+                };
+                assert_eq!(learner.update(features, target), UpdateOutcome::Applied);
+            }
+            let published = learner.snapshot();
+            assert!((published.predict(&first) - 0.5).abs() < 0.1, "{kind:?}");
+            assert!((published.predict(&second) - 2.5).abs() < 0.1, "{kind:?}");
+            assert_eq!(published.samples(), 4096);
+            assert_eq!(frozen.samples(), 0);
+            assert_eq!(frozen.predict(&first), initial[0]);
+            assert_eq!(frozen.predict(&second), initial[1]);
+        }
+    }
+
+    #[test]
+    fn history_only_inputs_keep_the_same_reserved_feature_width() {
+        let features = example_features();
+        assert_eq!(FEATURE_COUNT, HISTORY_FEATURE_COUNT + HARNESS_FEATURE_COUNT);
+        assert!(
+            features[HISTORY_FEATURE_COUNT..]
+                .iter()
+                .all(|value| *value == 0.0)
+        );
+        assert_eq!(FEATURE_NAMES[HISTORY_FEATURE_COUNT], "harness_slot_0");
+        assert_eq!(FEATURE_NAMES[FEATURE_COUNT - 1], "harness_slot_7");
     }
 
     #[test]

@@ -16,15 +16,17 @@ x-dynamo-next-think-time: 1
 ```
 
 The experimental modes run inside Relay. The four contextual learners share
-learning across sessions. They use eight timing-history features captured
-before dispatch. No Dynamo Rust dependency or separate prediction server is
-required.
+learning across sessions. They use timing history captured before dispatch
+and can optionally use an explicit harness label, such as `codex` or
+`mini-swe`. No Dynamo Rust dependency or separate prediction server is required.
 
 | Mode | What it does |
 | --- | --- |
 | `fixed` | Always sends one second; the default control. |
 | `last_gap` | Repeats this session's latest gap. |
 | `ewma` | Smooths this session's recent gaps with an exponentially weighted average. |
+| `global_median` | Uses the middle value of the latest 256 valid gaps across sessions. |
+| `harness_median` | Uses the harness's median, then the global median when that group is cold or unknown. |
 | `linear` | Learns a linear relationship with Huber loss, which limits outlier gradients. |
 | `quantile` | Learns a selected percentile using pinball loss; the default is the median. |
 | `rls` | Updates discounted least-squares statistics with a fixed ridge prior. |
@@ -47,11 +49,13 @@ learning_rate = 0.05
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `mode` | `"fixed"` | One of the seven modes above. |
+| `mode` | `"fixed"` | One of the nine modes above. |
 | `shadow` | `true` | Keep sending one second while recording learned predictions. |
 | `alpha` | `0.2` | How much each new gap changes the EWMA estimate; greater than zero and at most one. |
 | `min_samples` | `3` | Valid gaps required before using a learned prediction. Contextual learners count samples across sessions. |
 | `training_queue_capacity` | `128` | Maximum contextual training jobs, including the running job; 1–65,536. Full queues skip the new sample. |
+| `harnesses` | `[]` | Fixed, ordered list of up to eight harness labels, each 1–64 lowercase ASCII letters, digits, `-_.`. |
+| `harness_feature` | `false` | Add the configured harness category to contextual learners; requires a nonempty vocabulary. |
 | `learner` | See schema | Optimizer and model settings in [config.schema.json](config.schema.json). |
 
 With `shadow = false`, learned modes send their prediction once enough
@@ -64,14 +68,35 @@ back to seconds. This is a typical gap, not an arithmetic expected duration.
 seconds by default. Evaluation keeps the actual gap and records capped
 training updates. A target cap is different from an unobserved or expired gap.
 
-The eight features are a bias, a history-available flag, last gap, gap EWMA,
+The eight history features are a bias, a history-available flag, last gap, gap EWMA,
 gap sample count, turn count, session age and previous response duration.
 Counts and times use fixed bounded log transforms. Each request keeps its
 own feature vector until the next arrival reveals its label. Current response
 length and tool calls are not used as future information.
 
+Harness identity comes from the optional `x-nemo-relay-harness` request header.
+Configure the vocabulary before a run, for example:
+
+```toml
+harnesses = ["codex", "mini-swe"]
+harness_feature = true
+```
+
+The shared learners add eight category slots: the configured harness gets one
+slot set to one; all other slots stay zero. Missing, ambiguous or unknown
+labels leave every slot zero. Labels are not inferred from prompts or model
+names, and unknown labels do not grow memory. Disabling `harness_feature`
+keeps these slots at zero, with the same 16-input shape for comparisons.
+Each pending example retains the harness supplied when its prediction was made.
+
+Median baselines work even with `harness_feature = false`. They retain up to
+256 raw-millisecond gaps globally and per configured harness. A cold harness
+uses the global median; if that is also cold, it uses the fixed hint.
+For median modes, `min_samples` must be at most 256. Prediction records name
+the source, so a group estimate is distinguishable from its global fallback.
+
 The least-squares implementation replenishes a fixed prior while forgetting
-old observations. It solves an eight-feature system with Cholesky
+old observations. It solves a 16-feature system with Cholesky
 factorization; updates cost O(d³). The tree uses eight bins per feature,
 Hoeffding-style split decisions and Page–Hinkley loss resets. Its maximum
 depth is four, or 31 nodes. It is an experimental variant, not River's full
@@ -101,7 +126,7 @@ training sample without delaying inference or losing session bookkeeping.
 Diagnostic marks report queued, applied, rejected and discarded samples,
 queue pressure, worker health and snapshot age. The worker publishes only
 completed updates. Shutdown discards waiting work and leaves no detached
-training thread. Fixed, last-gap and EWMA modes need no background worker.
+training thread. Fixed, session-history and median modes need no background worker.
 Kernel timings alone do not measure Relay contention or serving capacity.
 
 ## Adding or swapping a learner

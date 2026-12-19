@@ -8,7 +8,7 @@ use super::{FEATURE_COUNT, Features, LearnerConfig, OnlineLearner};
 type Matrix = [[f64; FEATURE_COUNT]; FEATURE_COUNT];
 
 /// Full-matrix least squares with a fixed prior that prevents covariance windup.
-/// Each update uses an O(d³) Cholesky solve, with d fixed at eight features.
+/// Each update uses an O(d³) Cholesky solve at the fixed feature-vector width.
 #[derive(Clone, Debug)]
 pub(crate) struct RlsRegressor {
     weights: Features,

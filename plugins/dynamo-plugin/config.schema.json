@@ -8,9 +8,22 @@
   "properties": {
     "mode": {
       "type": "string",
-      "enum": ["fixed", "last_gap", "ewma", "linear", "quantile", "rls", "adaptive_tree"],
+      "enum": ["fixed", "last_gap", "ewma", "global_median", "harness_median", "linear", "quantile", "rls", "adaptive_tree"],
       "default": "fixed",
       "description": "Use a fixed hint, session history, or a pooled online learner."
+    },
+    "harnesses": {
+      "type": "array",
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9_.-]+$"},
+      "default": [],
+      "description": "Ordered, fixed vocabulary for x-nemo-relay-harness labels. Unknown labels use the global baseline."
+    },
+    "harness_feature": {
+      "type": "boolean",
+      "default": false,
+      "description": "Add the configured harness category to contextual learners. Requires a nonempty harnesses list."
     },
     "shadow": {
       "type": "boolean",
@@ -28,7 +41,7 @@
       "type": "integer",
       "minimum": 1,
       "default": 3,
-      "description": "Observed gaps needed before a learned forecast replaces the one-second fallback."
+      "description": "Observed gaps needed before a forecast replaces the one-second fallback. Median modes require at most 256."
     },
     "training_queue_capacity": {
       "type": "integer",
