@@ -20,6 +20,23 @@ any existing value for this header, regardless of capitalization. It leaves
 the message body and other headers alone. It applies to all model destinations
 in its scope, so enable it where you want to send this hint.
 
+## Offline prediction experiments
+
+The development replay tool compares seven ways to predict next think time
+from saved request timings: fixed one second, last gap, EWMA, linear regression,
+quantile regression, discounted least squares and an adaptive tree.
+
+The target is the gap from one successful response's end to the next request
+in the same session. A prediction uses only the history available when its
+request arrived. The next arrival reveals the actual gap for scoring and
+training.
+
+These predictors run in the replay tool. The installed plugin still sends the
+fixed one-second hint and has no prediction settings. The replay tool does not
+contact Dynamo or change cache behavior, and is not included in plugin bundles.
+See the [experiment guide](experiments/README.md) for input fields, commands and
+measurements.
+
 ## Build and test
 
 From the repository root, run:
