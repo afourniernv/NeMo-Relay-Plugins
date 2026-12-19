@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 This tool predicts the idle gap from the end of a response to the next request
 in the same session. It replays saved timings without making model calls or
-changing Dynamo. The installed Relay plugin can use the same four predictors.
+changing Dynamo. The installed Relay plugin can use the same predictors.
 Replay does not include live transport or plugin overhead.
 
 ## Prediction timing
@@ -41,6 +41,8 @@ issued forecasts separately so state expiry or eviction cannot hide long gaps.
 | `fixed` | One second, matching the installed plugin's control. |
 | `last_gap` | This session's latest valid gap. |
 | `ewma` | A smoothed average of this session's gaps. |
+| `global_median` | Middle of the latest 256 valid gaps across sessions. |
+| `harness_median` | Global-median fallback; this replay has no harness labels yet. |
 | `linear` | A linear model with Huber loss to limit outlier gradients. |
 
 EWMA means exponentially weighted moving average. Its default update is
@@ -114,3 +116,10 @@ One repetitive session cannot establish general prediction quality.
 Accurate predictions do not by themselves establish cache savings. A serving
 consumer must use the hint before we can measure changes to retention,
 admission, memory use or request latency.
+
+## Median controls
+
+Replay includes `global_median` and `harness_median`. Without per-request harness
+labels the latter uses the global fallback, so both produce the same estimate.
+The live plugin can group its median through an explicit configured harness
+header. These controls store up to 256 raw-millisecond observations per window.
