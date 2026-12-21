@@ -29,8 +29,10 @@ learning_rate = 0.05
 ```
 
 `alpha` sets EWMA smoothing and defaults to 0.2. `min_samples` defaults to three.
-Contextual learning counts valid gaps across sessions. Until a prediction is
-available, delivery uses the fixed one-second fallback.
+For contextual models it counts training samples in the published model,
+across sessions. Queued, dropped or rejected samples do not advance warmup.
+Last-gap and EWMA modes count each session's observed gaps. Until a prediction
+is available, delivery uses the fixed one-second fallback.
 
 `shadow = true` records forecasts while sending the fixed one-second control.
 It is a fixed-hint reference, not behavior-neutral observation once a serving
@@ -61,9 +63,18 @@ cleans up Relay measurements; it is not a Dynamo cache TTL. An explicit
 `x-dynamo-session-final: true` discards local state and its pending label.
 This does not itself release or move Dynamo's KV cache.
 
-Prediction and updates run synchronously while session bookkeeping is ordered.
-The reference model is small, but full request overhead still needs measurement.
-There is no plugin-owned training worker or update queue in this version.
+Contextual training uses one component-owned background worker. Set
+`training_queue_capacity = 128` at the top level to bound queued plus running
+updates. A full queue skips that training sample without losing the observed
+gap. Requests read an immutable snapshot of the last completed update.
+Enqueueing and shutdown share a short gate; model training never holds it.
+
+The worker publishes complete model versions and discards waiting jobs on
+shutdown. Fixed, last-gap and EWMA modes start no training runtime. Trainer
+records include accepted, applied and dropped updates, queue pressure, worker
+health and snapshot age. A snapshot may lag an observation; synchronous replay
+does not simulate this publication delay. These records do not by themselves
+define a stale-prediction policy.
 
 Prediction records include the issued estimate, eventual observed gap, source,
 model sample count, update outcome and skipped-observation reason. Restarting
